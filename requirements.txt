@@ -1,0 +1,17 @@
+
+langchain
+langchain-community
+langchain-core
+langchain-google-genai
+langchain-groq
+langchain-tavily
+langgraph
+
+tavily-python
+
+python-dotenv
+
+ipykernel
+pydantic
+
+streamlit
