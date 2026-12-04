@@ -1,3 +1,6 @@
-.env
-.venv/
+
 __pycache__/
+.venv/
+.env
+chatbot.db
+.ipynb_checkpoints/

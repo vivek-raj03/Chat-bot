@@ -1,12 +1,12 @@
-from langgraph.graph import StateGraph, MessagesState, START, END
-from langchain.chat_models import init_chat_model
-from langchain_core.messages import SystemMessage, HumanMessage, BaseMessage
-from pydantic import BaseModel,Field
+import sqlite3
+from typing import Annotated
 from dotenv import load_dotenv
-from typing import Optional , Literal, Annotated
-from langgraph.checkpoint.memory import MemorySaver
+from langchain.chat_models import init_chat_model
+from langchain_core.messages import BaseMessage
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
-from langchain_core.messages import content
+from pydantic import BaseModel
 
 load_dotenv()
 
@@ -16,26 +16,61 @@ llm = init_chat_model(
     reasoning_effort="low",
 )
 
+
 class ChatState(BaseModel):
-    messages: Annotated[list[BaseMessage],add_messages]
+    messages: Annotated[list[BaseMessage], add_messages]
 
 
 def chat_node(state: ChatState):
-    # take user query from the state
     messages = state.messages
     response = llm.invoke(messages)
-    return {'messages':[response]}
+    return {"messages": [response]}
 
 
-checkpoint = MemorySaver() # this is for Data persistency in RAM
-graph= StateGraph(ChatState)
+# Connect to SQLite database
+conn = sqlite3.connect(database="chatbot.db", check_same_thread=False)
 
-# add nodes 
-graph.add_node('chat_node',chat_node)
+# Create a table to persist thread IDs and their sidebar titles
+with conn:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS thread_metadata (
+            thread_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
 
-# Add edges
 
-graph.add_edge(START, 'chat_node')
-graph.add_edge('chat_node',END)
+def save_thread_title(thread_id: str, title: str) -> None:
+    """Insert or update a thread's title in SQLite."""
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO thread_metadata (thread_id, title)
+            VALUES (?, ?)
+            ON CONFLICT(thread_id) DO UPDATE SET title = excluded.title
+            """,
+            (thread_id, title),
+        )
+
+
+def get_all_threads() -> list[tuple[str, str]]:
+    """Return all saved (thread_id, title) pairs ordered oldest to newest."""
+    cursor = conn.execute(
+        "SELECT thread_id, title FROM thread_metadata ORDER BY created_at ASC"
+    )
+    return cursor.fetchall()
+
+
+# Initialize LangGraph SQLite checkpointer
+checkpoint = SqliteSaver(conn)
+checkpoint.setup()
+
+graph = StateGraph(ChatState)
+graph.add_node("chat_node", chat_node)
+graph.add_edge(START, "chat_node")
+graph.add_edge("chat_node", END)
 
 chatbot = graph.compile(checkpointer=checkpoint)
